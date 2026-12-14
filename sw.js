@@ -1,5 +1,7 @@
-/* سبورة بلانر — service worker */
-const CACHE = 'saboora-planner-v1';
+/* سبورة بلانر — service worker
+   استراتيجية: الصفحة من الشبكة الأول (وبدون نت من الكاش)، والملفات من الكاش
+   مع تحديث في الخلفية، عشان التطبيق يفتح أوفلاين وبيتحدث لوحده. */
+const CACHE = 'saboora-planner-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -14,7 +16,7 @@ const ASSETS = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE)
-      .then((c) => Promise.all(ASSETS.map((u) => c.add(u).catch(() => null))))
+      .then((c) => Promise.all(ASSETS.map((u) => c.add(new Request(u, { cache: 'reload' })).catch(() => null))))
       .then(() => self.skipWaiting())
   );
 });
@@ -47,15 +49,13 @@ self.addEventListener('fetch', (e) => {
   }
 
   e.respondWith(
-    caches.match(req).then((hit) => {
-      if (hit) return hit;
-      return fetch(req).then((res) => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
-        }
+    caches.open(CACHE).then((cache) => cache.match(req).then((hit) => {
+      const fromNet = fetch(req).then((res) => {
+        if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
         return res;
       });
-    })
+      if (hit) { fromNet.catch(() => {}); return hit; }
+      return fromNet.catch(() => new Response('', { status: 504, statusText: 'offline' }));
+    }))
   );
 });
