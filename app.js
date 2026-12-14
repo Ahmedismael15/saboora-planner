@@ -1317,6 +1317,9 @@
       });
       sortMoneyEntries();
       moneyAmount = ''; moneyNote = ''; moneyDate = isoDay();
+      if (amtEl) amtEl.value = '';
+      if (noteEl) noteEl.value = '';
+      if (dateEl) dateEl.value = moneyDate;
       save(); render();
       toast(moneyKind === 'in' ? 'اتسجل الدخل' : 'اتسجل المصروف');
       return;
