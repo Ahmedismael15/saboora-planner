@@ -1,7 +1,7 @@
 {
-  "name": "سبورة بلانر",
-  "short_name": "سبورة بلانر",
-  "description": "سبورة بلانر: خطة فيديوهات القناة، الفلوس، والمذاكرة في تطبيق واحد.",
+  "name": "My Journey",
+  "short_name": "My Journey",
+  "description": "My Journey: خطة فيديوهات القناة، الفلوس، والمذاكرة في تطبيق واحد.",
   "lang": "ar",
   "dir": "rtl",
   "start_url": "./",

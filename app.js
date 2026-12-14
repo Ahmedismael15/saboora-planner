@@ -1090,7 +1090,7 @@
           <button class="btn sm danger" data-act="reset" type="button" style="margin-top:10px">امسح كل البيانات</button>
         </div>
 
-        <p class="tiny muted center">سبورة بلانر • بياناتك على جهازك • يشتغل أوفلاين</p>
+        <p class="tiny muted center">My Journey • بياناتك على جهازك • يشتغل أوفلاين</p>
         <button class="btn" data-act="close" type="button">قفل</button>
       `;
       return;
@@ -1141,7 +1141,7 @@
       const hasData = src && (Array.isArray(src.videos) || Array.isArray(src.ideas) || Array.isArray(src.subs)
         || (src.money && typeof src.money === 'object') || (src.study && typeof src.study === 'object'));
       if (!hasData) {
-        toast('الملف مش نسخة من سبورة بلانر');
+        toast('الملف مش نسخة من My Journey');
         return;
       }
       if (!window.confirm('هيتم استبدال كل البيانات الحالية بالنسخة اللي في الملف. نكمل؟')) return;
