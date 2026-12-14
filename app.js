@@ -781,10 +781,15 @@
         <p class="small" style="margin-top:10px">${x.next ? 'اللي بعده: <b>' + esc(x.next.title) + '</b>' : (x.total ? 'خلصت كل الموديولات 🎉' : 'لسه مضفتش حاجة للمسار ده')}</p>
         ${x.total ? `<div class="stack" style="margin-top:10px;gap:8px">
           ${x.t.modules.map((md) => `
-            <button class="check ${md.done ? 'on' : ''}" data-act="study-toggle" data-track="${x.t.id}" data-mod="${md.id}" type="button">
-              <span class="box">✓</span>
-              <span class="lbl">${esc(md.title)}</span>
-            </button>`).join('')}
+            <div class="module-row">
+              <button class="check ${md.done ? 'on' : ''}" data-act="study-toggle" data-track="${x.t.id}" data-mod="${md.id}" type="button">
+                <span class="box">✓</span>
+                <span class="lbl">${esc(md.title)}</span>
+              </button>
+              <button class="icon-btn sm" data-act="module-del" data-track="${x.t.id}" data-mod="${md.id}" type="button" aria-label="امسح ${esc(md.title)}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>`).join('')}
         </div>` : ''}
         <button class="btn sm" data-act="study-module" data-track="${x.t.id}" type="button" style="margin-top:10px">+ ضيف موديول</button>
       </div>`).join('');
@@ -1408,6 +1413,17 @@
       md.done = !md.done;
       md.doneAt = md.done ? isoDay() : null;
       save(); render();
+      return;
+    }
+    if (act === 'module-del') {
+      const tr = state.study.tracks.find((t) => t.id === el.dataset.track);
+      if (!tr) return;
+      const md = tr.modules.find((m) => m.id === el.dataset.mod);
+      if (!md) return;
+      if (!window.confirm('تمسح «' + md.title + '» من المسار؟')) return;
+      tr.modules = tr.modules.filter((m) => m.id !== md.id);
+      save(); render();
+      toast('اتمسح الموديول');
       return;
     }
     if (act === 'study-module') { openSheet('study-module', el.dataset.track); return; }
