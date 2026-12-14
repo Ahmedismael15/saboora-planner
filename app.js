@@ -249,7 +249,7 @@
             ${targetRow('لونج', c.longDone, s.longTarget)}
             ${targetRow('شورتس', c.shortDone, s.shortTarget)}
           </div>
-          <p class="tiny muted" style="margin-top:10px">الهدف: ${nf(s.longTarget)} فيديو لونج و${nf(s.shortTarget)} شورتس كل شهر.</p>
+          <p class="tiny muted" style="margin-top:10px">الهدف: فيديوهين لونج وأربع شورتس كل شهر.</p>
         </div>
 
         ${tiles}
