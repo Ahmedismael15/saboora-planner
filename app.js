@@ -33,9 +33,51 @@
     return n + ' يوم';
   }
 
+  const MONEY_TARGET_DEFAULT = 1000000;
+  const WEEK_HOURS_DEFAULT = 5;
+
+  /* ---------------- money + study defaults ---------------- */
+  function defaultMoney() {
+    return {
+      entries: [],
+      target: MONEY_TARGET_DEFAULT,
+      saved: 0,
+      catsIn: ['شغل الصيدلية', 'شغل الميديكال ريب', 'يوتيوب', 'حاجة تانية'],
+      catsOut: ['مواصلات', 'أكل', 'بيت', 'كورسات', 'تليفون وإنترنت', 'حاجة تانية']
+    };
+  }
+
+  function defaultStudyTracks() {
+    const reps = [];
+    for (let i = 1; i <= 8; i++) reps.push({ id: 'reps-w' + i, title: 'أسبوع ' + i, done: false, doneAt: null });
+    return [
+      { id: 'tot', name: 'ToT — الأكاديمية البحرية', note: 'بينتهي فبراير ٢٠٢٧', modules: [] },
+      { id: 'reps', name: 'دبلومة ريبسولوجي (ماركتنج)', note: '٨ أسابيع على منصة ريبسولوجي', modules: reps }
+    ];
+  }
+
+  function cleanCats(list, fallback) {
+    const out = (Array.isArray(list) ? list : []).map((c) => String(c || '').trim()).filter(Boolean);
+    const uniq = out.filter((c, i) => out.indexOf(c) === i);
+    return uniq.length ? uniq : fallback.slice();
+  }
+
+  function num(v, dflt) {
+    const n = Number(v);
+    return isFinite(n) ? n : dflt;
+  }
+
   /* ---------------- state ---------------- */
   function blank() {
-    return { version: 1, videos: [], ideas: [], subs: [], settings: { longTarget: 2, shortTarget: 4, subGoal: 1000 } };
+    return {
+      version: 2,
+      videos: [],
+      ideas: [],
+      subs: [],
+      money: defaultMoney(),
+      study: { weeklyHours: WEEK_HOURS_DEFAULT, sessions: [], tracks: defaultStudyTracks() },
+      settings: { longTarget: 2, shortTarget: 4, subGoal: 1000 }
+    };
   }
 
   function normalize(s) {
@@ -62,11 +104,58 @@
     const subs = (Array.isArray(s.subs) ? s.subs : []).filter((x) => x && typeof x === 'object').map((x) => ({
       id: x.id || uid(), count: Math.max(0, parseInt(x.count, 10) || 0), at: x.at || new Date().toISOString()
     })).sort((a, b) => (a.at < b.at ? -1 : 1));
+    const dm = defaultMoney();
+    const m = (s.money && typeof s.money === 'object') ? s.money : {};
+    const entries = (Array.isArray(m.entries) ? m.entries : []).filter((e) => e && typeof e === 'object').map((e) => ({
+      id: e.id || uid(),
+      kind: e.kind === 'in' ? 'in' : 'out',
+      amount: Math.round(Math.max(0, num(e.amount, 0)) * 100) / 100,
+      cat: String(e.cat || '').trim() || 'حاجة تانية',
+      date: /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : isoDay(),
+      note: String(e.note || '').trim(),
+      createdAt: e.createdAt || e.date || isoDay()
+    })).filter((e) => e.amount > 0);
+    entries.sort((a, b) => (a.date === b.date ? (a.createdAt < b.createdAt ? 1 : -1) : (a.date < b.date ? 1 : -1)));
+    const money = {
+      entries: entries,
+      target: Math.max(1, Math.round(num(m.target, dm.target))),
+      saved: Math.max(0, Math.round(num(m.saved, 0))),
+      catsIn: cleanCats(m.catsIn, dm.catsIn),
+      catsOut: cleanCats(m.catsOut, dm.catsOut)
+    };
+
+    const st2 = (s.study && typeof s.study === 'object') ? s.study : {};
+    const rawTracks = (Array.isArray(st2.tracks) && st2.tracks.length) ? st2.tracks : defaultStudyTracks();
+    const tracks = rawTracks.filter((t) => t && typeof t === 'object').map((t) => ({
+      id: t.id || uid(),
+      name: String(t.name || 'مسار').trim() || 'مسار',
+      note: String(t.note || '').trim(),
+      modules: (Array.isArray(t.modules) ? t.modules : []).filter((x) => x && typeof x === 'object').map((x) => ({
+        id: x.id || uid(),
+        title: String(x.title || '').trim(),
+        done: !!x.done,
+        doneAt: x.doneAt || null
+      })).filter((x) => x.title)
+    }));
+    const sessions = (Array.isArray(st2.sessions) ? st2.sessions : []).filter((x) => x && typeof x === 'object').map((x) => ({
+      id: x.id || uid(),
+      date: /^\d{4}-\d{2}-\d{2}$/.test(x.date) ? x.date : isoDay(),
+      minutes: Math.max(0, Math.round(num(x.minutes, 0))),
+      track: String(x.track || '')
+    })).filter((x) => x.minutes > 0);
+    const study = {
+      weeklyHours: Math.max(0.5, num(st2.weeklyHours, WEEK_HOURS_DEFAULT)),
+      sessions: sessions,
+      tracks: tracks
+    };
+
     return {
-      version: 1,
+      version: 2,
       videos: videos,
       ideas: ideas,
       subs: subs,
+      money: money,
+      study: study,
       settings: {
         longTarget: Math.max(1, parseInt(st.longTarget, 10) || 2),
         shortTarget: Math.max(1, parseInt(st.shortTarget, 10) || 4),
@@ -90,6 +179,14 @@
   let sheetKind = null;
   let draftType = 'long';
   let toastTimer = null;
+  let moneyKind = 'out';
+  let moneyCat = '';
+  let moneyAmount = '';
+  let moneyNote = '';
+  let moneyDate = isoDay();
+  let sessionTrack = '';
+  let editKind = 'out';
+  let editCat = '';
 
   function save() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
@@ -151,6 +248,91 @@
 
   function checkCount(v) { return CHECKLIST.filter((_, i) => !!v.check[i]).length; }
 
+  /* ---------------- money numbers ---------------- */
+  const egp = (n) => nf(Math.round(n));
+  const moneyKindCats = (kind) => (kind === 'in' ? state.money.catsIn : state.money.catsOut);
+
+  function monthMoney(mk) {
+    let inn = 0, out = 0;
+    state.money.entries.forEach((e) => {
+      if (e.date.slice(0, 7) !== mk) return;
+      if (e.kind === 'in') inn += e.amount; else out += e.amount;
+    });
+    return { in: inn, out: out, left: inn - out };
+  }
+
+  function moneyStats() {
+    const mk = monthKey();
+    const cur = monthMoney(mk);
+    const by = {};
+    state.money.entries.forEach((e) => {
+      const k = e.date.slice(0, 7);
+      by[k] = by[k] || { in: 0, out: 0 };
+      if (e.kind === 'in') by[k].in += e.amount; else by[k].out += e.amount;
+    });
+    const keys = Object.keys(by).sort().reverse().slice(0, 3);
+    let rate = null;
+    if (keys.length) rate = Math.round(keys.reduce((a, k) => a + (by[k].in - by[k].out), 0) / keys.length);
+    const target = state.money.target;
+    const saved = state.money.saved;
+    const left = Math.max(0, target - saved);
+    let months = null;
+    if (saved >= target) months = 0;
+    else if (rate != null && rate > 0) months = Math.ceil(left / rate);
+    return { cur: cur, rate: rate, target: target, saved: saved, left: left, months: months, pct: target ? (saved / target) * 100 : 0 };
+  }
+
+  /* ---------------- study numbers ---------------- */
+  function weekStartDate(d) {
+    const x = new Date(d || new Date());
+    x.setHours(0, 0, 0, 0);
+    x.setDate(x.getDate() - ((x.getDay() + 1) % 7)); /* الأسبوع يبدأ السبت */
+    return x;
+  }
+  const weekKey = (d) => isoDay(weekStartDate(d));
+
+  function hoursNum(h) {
+    const v = Math.round(h * 10) / 10;
+    return v % 1 === 0 ? nf(v) : v.toFixed(1);
+  }
+
+  function studyStats() {
+    const ws = weekKey();
+    const minutes = state.study.sessions.filter((s) => weekKey(parseDay(s.date)) === ws).reduce((a, s) => a + s.minutes, 0);
+    const target = state.study.weeklyHours;
+    const tracks = state.study.tracks.map((t) => {
+      const done = t.modules.filter((m) => m.done).length;
+      return {
+        t: t, done: done, total: t.modules.length,
+        next: t.modules.find((m) => !m.done) || null,
+        pct: t.modules.length ? (done / t.modules.length) * 100 : 0
+      };
+    });
+    return { hours: minutes / 60, minutes: minutes, target: target, tracks: tracks, weekStart: ws };
+  }
+
+  function revealActiveCat() {
+    const on = document.querySelector('.cat-scroll .cat.on');
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function captureMoneyDraft() {
+    const a = $('#money-amount'); if (a) moneyAmount = a.value;
+    const n = $('#money-note'); if (n) moneyNote = n.value;
+    const d = $('#money-date'); if (d && d.value) moneyDate = d.value;
+  }
+
+  function sortMoneyEntries() {
+    state.money.entries.sort((a, b) => (a.date === b.date ? (a.createdAt < b.createdAt ? 1 : -1) : (a.date < b.date ? 1 : -1)));
+  }
+
+  function addSession(minutes, track, date) {
+    state.study.sessions.push({
+      id: uid(), minutes: Math.max(1, Math.round(minutes)), track: track || '', date: date || isoDay()
+    });
+    save();
+  }
+
   /* ---------------- small UI pieces ---------------- */
   function bar(pct, cls) {
     const p = Math.max(0, Math.min(100, Math.round(pct)));
@@ -196,6 +378,30 @@
     const active = state.videos.filter((v) => !isDone(v)).sort((a, b) => b.stage - a.stage || (a.stageAt > b.stageAt ? 1 : -1));
     const next = active[0] || null;
     const oldestStuck = stuck.slice().sort((a, b) => (a.stageAt < b.stageAt ? -1 : 1))[0] || null;
+
+    const moneySum = moneyStats();
+    const studySum = studyStats();
+    const nextMods = studySum.tracks.filter((x) => x.next).map((x) => x.next.title);
+    const quick = `
+      <div class="card">
+        <h2>ملخص سريع</h2>
+        <button class="sum-row" data-act="go-money" type="button">
+          <span class="ico">ج.م</span>
+          <span class="grow">
+            <span class="t">الفلوس</span>
+            <span class="s">${nf(Math.round(moneySum.cur.in))} داخل • ${nf(Math.round(moneySum.cur.out))} خارج • فاضل ${nf(Math.round(moneySum.cur.left))} ج.م</span>
+          </span>
+          <span class="chev">›</span>
+        </button>
+        <button class="sum-row" data-act="go-study" type="button">
+          <span class="ico">Aa</span>
+          <span class="grow">
+            <span class="t">المذاكرة</span>
+            <span class="s">${hoursNum(studySum.hours)} من ${hoursNum(studySum.target)} ساعات • ${nextMods.length ? 'بعده: ' + esc(nextMods[0]) : 'خلصت الموديولات'}</span>
+          </span>
+          <span class="chev">›</span>
+        </button>
+      </div>`;
 
     const tiles = `
       <div class="tiles">
@@ -251,6 +457,8 @@
           </div>
           <p class="tiny muted" style="margin-top:10px">الهدف: فيديوهين لونج وأربع شورتس كل شهر.</p>
         </div>
+
+        ${quick}
 
         ${tiles}
 
@@ -347,10 +555,22 @@
   /* ---------------- render ---------------- */
   function render() {
     const host = $('#view');
-    const html = view === 'plan' ? viewPlan() : view === 'ideas' ? viewIdeas() : view === 'subs' ? viewSubs() : viewHome();
+    captureMoneyDraft();
+    const html = view === 'plan' ? viewPlan()
+      : view === 'ideas' ? viewIdeas()
+      : view === 'money' ? viewMoney()
+      : view === 'study' ? viewStudy()
+      : view === 'subs' ? viewSubs()
+      : viewHome();
     host.innerHTML = html;
     document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('is-active', b.dataset.view === view));
-    $('#brand-sub').textContent = view === 'plan' ? monthLabel(planMonth) : view === 'ideas' ? 'بنك الأفكار' : view === 'subs' ? 'متابعة المشتركين' : 'خطة الشهر';
+    revealActiveCat();
+    $('#brand-sub').textContent = view === 'plan' ? monthLabel(planMonth)
+      : view === 'ideas' ? 'بنك الأفكار'
+      : view === 'money' ? 'الفلوس'
+      : view === 'study' ? 'المذاكرة'
+      : view === 'subs' ? 'متابعة المشتركين'
+      : 'خطة الشهر';
     window.scrollTo({ top: 0 });
   }
 
@@ -452,6 +672,163 @@
       </div>`;
   }
 
+  /* ---------------- money view ---------------- */
+  function moneyRow(e) {
+    const isIn = e.kind === 'in';
+    return `<div class="money-row">
+      <div class="grow">
+        <div class="mr-top">
+          <span class="mr-cat">${esc(e.cat)}</span>
+          <span class="num ${isIn ? 'delta-up' : 'delta-down'}">${isIn ? '+' : '−'}${nf(Math.round(e.amount))}</span>
+        </div>
+        <div class="tiny muted nowrap">${fmtDay(e.date)}${e.note ? ' • ' + esc(e.note) : ''}</div>
+      </div>
+      <div class="mr-acts">
+        <button class="icon-btn sm" data-act="money-edit" data-id="${e.id}" type="button" aria-label="تعديل">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="M14.5 5.5l4 4"/></svg>
+        </button>
+        <button class="icon-btn sm danger" data-act="money-del" data-id="${e.id}" type="button" aria-label="امسح">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+    </div>`;
+  }
+
+  function viewMoney() {
+    const mk = monthKey();
+    const ms = moneyStats();
+    const cats = moneyKindCats(moneyKind);
+    if (!cats.includes(moneyCat)) moneyCat = cats[0] || 'حاجة تانية';
+    const rows = state.money.entries.slice(0, 40);
+
+    return `
+      <div class="stack">
+        <div class="card">
+          <div class="between">
+            <h2>${monthLabel(mk)}</h2>
+            <button class="btn sm" data-act="money-cats" type="button">الفئات</button>
+          </div>
+          <div class="money-sums">
+            <div><div class="k">داخل</div><div class="v up">${nf(Math.round(ms.cur.in))}</div></div>
+            <div><div class="k">خارج</div><div class="v down">${nf(Math.round(ms.cur.out))}</div></div>
+            <div><div class="k">فاضل</div><div class="v ${ms.cur.left >= 0 ? 'up' : 'down'}">${nf(Math.round(ms.cur.left))}</div></div>
+          </div>
+          <p class="tiny muted" style="margin-top:8px">كل الأرقام بالجنيه المصري، ومحسوبة من الحركات اللي مسجلها الشهر ده.</p>
+        </div>
+
+        <div class="card">
+          <div class="between"><h2>هدف العربية</h2><span class="chip">${nf(Math.round(ms.pct))}%</span></div>
+          <div class="row" style="align-items:flex-end;gap:10px;margin-top:8px">
+            <div class="big-num money">${nf(Math.round(ms.saved))}</div>
+            <div class="grow small muted" style="padding-bottom:8px">من ${nf(ms.target)} ج.م</div>
+          </div>
+          ${bar(ms.pct, ms.saved >= ms.target ? 'done' : '')}
+          <div class="between small muted" style="margin-top:8px;gap:6px">
+            <span class="nowrap">${ms.saved >= ms.target ? 'وصلت الهدف 🎉' : 'فاضل ' + nf(ms.left) + ' ج.م'}</span>
+            <span class="nowrap">${ms.months == null ? 'سجّل حركات عشان أحسب المعدل' : ms.months === 0 ? '' : 'حوالي ' + nf(ms.months) + ' شهر'}</span>
+          </div>
+          ${ms.rate != null ? `<p class="tiny muted" style="margin-top:6px">معدل التوفير الشهري من حركاتك: ${ms.rate >= 0 ? '+' : ''}${nf(ms.rate)} ج.م في الشهر.</p>` : ''}
+          <div class="btn-row" style="margin-top:10px">
+            <button class="btn sm" data-act="money-goal" type="button">عدّل الهدف واللي جمعته</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>سجّل حركة</h2>
+          <div class="seg" id="money-kind" style="margin-top:10px">
+            <button data-act="money-kind" data-kind="in" class="${moneyKind === 'in' ? 'on' : ''}" type="button">داخل</button>
+            <button data-act="money-kind" data-kind="out" class="${moneyKind === 'out' ? 'on' : ''}" type="button">خارج</button>
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label for="money-amount">المبلغ (ج.م)</label>
+            <input id="money-amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" value="${esc(moneyAmount)}">
+          </div>
+          <div class="cat-scroll">
+            ${cats.map((c) => `<button class="cat ${c === moneyCat ? 'on' : ''}" data-act="money-cat" data-cat="${esc(c)}" type="button">${esc(c)}</button>`).join('')}
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label for="money-date">التاريخ</label>
+            <input id="money-date" type="date" value="${esc(moneyDate)}">
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label for="money-note">ملاحظة (اختياري)</label>
+            <input id="money-note" type="text" placeholder="مثلاً: بنزين" autocomplete="off" value="${esc(moneyNote)}">
+          </div>
+          <button class="btn primary" data-act="money-add" type="button" style="margin-top:12px">سجّل</button>
+        </div>
+
+        <div class="section-title">آخر الحركات (${nf(state.money.entries.length)})</div>
+        ${rows.length ? `<div class="stack" style="gap:8px">${rows.map(moneyRow).join('')}</div>` : `<div class="empty">لسه مفيش حركات.<br>سجّل أول دخل أو مصروف من الكارت اللي فوق.</div>`}
+      </div>`;
+  }
+
+  /* ---------------- study view ---------------- */
+  function viewStudy() {
+    const st = studyStats();
+    const ws = parseDay(st.weekStart);
+    const we = new Date(ws.getTime() + 6 * DAY);
+    const wk = `السبت ${fmtDay(st.weekStart)} – الجمعة ${fmtDay(isoDay(we))}`;
+    const pct = st.target ? (st.hours / st.target) * 100 : 0;
+
+    const trackCards = st.tracks.map((x) => `
+      <div class="card">
+        <div class="track-head">
+          <h2>${esc(x.t.name)}</h2>
+          <span class="chip ${x.total && x.done === x.total ? 'green' : ''}">${nf(x.done)}/${nf(x.total)}</span>
+        </div>
+        ${x.t.note ? `<p class="tiny muted" style="margin-top:2px">${esc(x.t.note)}</p>` : ''}
+        ${x.total ? bar(x.pct, x.done === x.total ? 'done' : '') : ''}
+        <p class="small" style="margin-top:10px">${x.next ? 'اللي بعده: <b>' + esc(x.next.title) + '</b>' : (x.total ? 'خلصت كل الموديولات 🎉' : 'لسه مضفتش حاجة للمسار ده')}</p>
+        ${x.total ? `<div class="stack" style="margin-top:10px;gap:8px">
+          ${x.t.modules.map((md) => `
+            <button class="check ${md.done ? 'on' : ''}" data-act="study-toggle" data-track="${x.t.id}" data-mod="${md.id}" type="button">
+              <span class="box">✓</span>
+              <span class="lbl">${esc(md.title)}</span>
+            </button>`).join('')}
+        </div>` : ''}
+        <button class="btn sm" data-act="study-module" data-track="${x.t.id}" type="button" style="margin-top:10px">+ ضيف موديول</button>
+      </div>`).join('');
+
+    const recent = state.study.sessions.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 5);
+
+    return `
+      <div class="stack">
+        <div class="card">
+          <div class="between">
+            <h2>ساعات المذاكرة</h2>
+            <span class="chip ${st.hours >= st.target ? 'green' : ''}">${hoursNum(st.target)} س / أسبوع</span>
+          </div>
+          <div class="row" style="align-items:flex-end;gap:10px;margin-top:8px">
+            <div class="big-num">${hoursNum(st.hours)}</div>
+            <div class="grow small muted" style="padding-bottom:8px">ساعة من ${hoursNum(st.target)}<br>${wk}</div>
+          </div>
+          ${bar(pct, st.hours >= st.target ? 'done' : (pct >= 50 ? '' : 'warn'))}
+          <div class="btn-row" style="margin-top:12px">
+            <button class="btn sm" data-act="study-log" data-min="30" type="button">٣٠ د</button>
+            <button class="btn sm" data-act="study-log" data-min="60" type="button">ساعة</button>
+            <button class="btn sm" data-act="study-log" data-min="120" type="button">ساعتين</button>
+          </div>
+          <button class="btn sm ghost" data-act="study-log-custom" type="button" style="margin-top:8px">سجّل وقت تاني</button>
+          <p class="tiny muted" style="margin-top:8px">${st.minutes ? 'المسجل الأسبوع ده: ' + nf(st.minutes) + ' دقيقة.' : 'لسه مسجلتش وقت الأسبوع ده.'} الأسبوع عندي من السبت للجمعة.</p>
+        </div>
+
+        ${trackCards}
+
+        ${recent.length ? `<div class="card tight">
+          <h3>آخر جلسات</h3>
+          ${recent.map((x) => `<div class="study-sess">
+            <div>
+              <div class="n">${nf(x.minutes)} دقيقة</div>
+              <div class="d">${fmtDay(x.date)}${x.track ? ' • ' + esc((state.study.tracks.find((t) => t.id === x.track) || {}).name || '') : ''}</div>
+            </div>
+            <button class="icon-btn sm danger" data-act="session-del" data-id="${x.id}" type="button" aria-label="امسح">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>`).join('')}
+        </div>` : ''}
+      </div>`;
+  }
+
   /* ---------------- sheets ---------------- */
   function openSheet(kind, id) {
     sheetKind = kind;
@@ -459,6 +836,7 @@
     renderSheet();
     $('#scrim').hidden = false;
     $('#sheet').hidden = false;
+    revealActiveCat();
     document.body.style.overflow = 'hidden';
   }
 
@@ -547,6 +925,117 @@
       return;
     }
 
+    if (sheetKind === 'money-goal') {
+      const m = state.money;
+      title.textContent = 'هدف العربية';
+      body.innerHTML = `
+        <div class="card tight">
+          <div class="field">
+            <label for="goal-target">الهدف الكلي (ج.م)</label>
+            <input id="goal-target" type="number" inputmode="numeric" min="1" value="${m.target}">
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label for="goal-saved">اللي جمعته لحد دلوقتي (ج.م)</label>
+            <input id="goal-saved" type="number" inputmode="numeric" min="0" value="${m.saved}">
+          </div>
+          <button class="btn primary" data-act="save-goal" type="button" style="margin-top:12px">حفظ</button>
+        </div>
+        <p class="hint">المعدل الشهري بحسبه من الحركات اللي مسجلها (متوسط آخر ٣ شهور فيها حركات)، فكل ما تسجل يبقى أدق.</p>
+        <button class="btn" data-act="close" type="button">قفل</button>
+      `;
+      return;
+    }
+
+    if (sheetKind === 'money-cats') {
+      title.textContent = 'فئات الفلوس';
+      const block = (key, label) => `
+        <div class="card tight">
+          <h3>${label}</h3>
+          <div class="cat-wrap" style="margin-top:10px">
+            ${state.money[key].map((c) => `<span class="cat on">${esc(c)}<button data-act="cat-del" data-kind="${key}" data-cat="${esc(c)}" type="button" aria-label="امسح ${esc(c)}">✕</button></span>`).join('')}
+          </div>
+          <div class="row" style="margin-top:10px;gap:8px">
+            <input class="grow" id="new-cat-${key}" type="text" placeholder="فئة جديدة" autocomplete="off">
+            <button class="btn sm" data-act="cat-add" data-kind="${key}" type="button">ضيف</button>
+          </div>
+        </div>`;
+      body.innerHTML = block('catsIn', 'فئات الدخل') + block('catsOut', 'فئات المصروف') + `<button class="btn" data-act="close" type="button">قفل</button>`;
+      return;
+    }
+
+    if (sheetKind === 'money-edit') {
+      const e = state.money.entries.find((x) => x.id === openId);
+      if (!e) { closeSheet(); return; }
+      title.textContent = 'تعديل الحركة';
+      const cats = moneyKindCats(editKind);
+      if (!cats.includes(editCat)) editCat = cats[0] || 'حاجة تانية';
+      body.innerHTML = `
+        <div class="seg" id="edit-kind">
+          <button data-act="edit-kind" data-kind="in" class="${editKind === 'in' ? 'on' : ''}" type="button">داخل</button>
+          <button data-act="edit-kind" data-kind="out" class="${editKind === 'out' ? 'on' : ''}" type="button">خارج</button>
+        </div>
+        <div class="field">
+          <label for="edit-amount">المبلغ (ج.م)</label>
+          <input id="edit-amount" type="number" inputmode="decimal" min="0" step="0.01" value="${e.amount}">
+        </div>
+        <div class="cat-scroll">
+          ${cats.map((c) => `<button class="cat ${c === editCat ? 'on' : ''}" data-act="edit-cat" data-cat="${esc(c)}" type="button">${esc(c)}</button>`).join('')}
+        </div>
+        <div class="field">
+          <label for="edit-date">التاريخ</label>
+          <input id="edit-date" type="date" value="${e.date}">
+        </div>
+        <div class="field">
+          <label for="edit-note">ملاحظة (اختياري)</label>
+          <input id="edit-note" type="text" value="${esc(e.note)}" autocomplete="off">
+        </div>
+        <button class="btn primary" data-act="save-money-edit" type="button">حفظ التعديل</button>
+        <button class="btn danger" data-act="money-del" data-id="${e.id}" type="button">امسح الحركة</button>
+        <button class="btn" data-act="close" type="button">قفل</button>
+      `;
+      return;
+    }
+
+    if (sheetKind === 'study-module') {
+      const trackId = openId;
+      const tr = state.study.tracks.find((t) => t.id === trackId);
+      if (!tr) { closeSheet(); return; }
+      title.textContent = 'موديول جديد';
+      body.innerHTML = `
+        <p class="small muted">هيتضاف على: <b>${esc(tr.name)}</b></p>
+        <div class="field">
+          <label for="mod-title">اسم الموديول أو المحاضرة</label>
+          <input id="mod-title" type="text" placeholder="مثلاً: محاضرة ٣ — أساليب التدريب" autocomplete="off">
+        </div>
+        <button class="btn primary" data-act="save-module" data-track="${tr.id}" type="button">ضيف</button>
+        <button class="btn" data-act="close" type="button">قفل</button>
+      `;
+      return;
+    }
+
+    if (sheetKind === 'study-log') {
+      title.textContent = 'سجّل وقت مذاكرة';
+      if (!state.study.tracks.some((t) => t.id === sessionTrack)) sessionTrack = '';
+      body.innerHTML = `
+        <div class="field">
+          <label for="log-hours">عدد الساعات</label>
+          <input id="log-hours" type="number" inputmode="decimal" min="0.25" step="0.25" placeholder="1" value="">
+        </div>
+        <div class="field">
+          <label for="log-date">التاريخ</label>
+          <input id="log-date" type="date" value="${isoDay()}">
+        </div>
+        <p class="tiny muted">المسار (اختياري):</p>
+        <div class="cat-wrap">
+          <button class="cat ${sessionTrack === '' ? 'on' : ''}" data-act="log-track" data-track="" type="button">عام</button>
+          ${state.study.tracks.map((t) => `<button class="cat ${sessionTrack === t.id ? 'on' : ''}" data-act="log-track" data-track="${t.id}" type="button">${esc(t.name)}</button>`).join('')}
+        </div>
+        <button class="btn primary" data-act="save-session" type="button">سجّل</button>
+        <button class="btn" data-act="close" type="button">قفل</button>
+      `;
+      return;
+    }
+
     if (sheetKind === 'settings') {
       const s = state.settings;
       title.textContent = 'الإعدادات';
@@ -566,6 +1055,10 @@
           <div class="field" style="margin-top:10px">
             <label for="set-goal">هدف المشتركين</label>
             <input id="set-goal" type="number" min="1" inputmode="numeric" value="${s.subGoal}">
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label for="set-hours">هدف ساعات المذاكرة في الأسبوع</label>
+            <input id="set-hours" type="number" min="0.5" step="0.5" inputmode="decimal" value="${state.study.weeklyHours}">
           </div>
           <button class="btn sm" data-act="save-settings" type="button" style="margin-top:10px">حفظ الأهداف</button>
         </div>
@@ -588,7 +1081,7 @@
 
         <div class="card tight">
           <h3>تصفير</h3>
-          <p class="hint" style="margin-top:6px">بيمسح كل الفيديوهات والأفكار وقراءات المشتركين من الجهاز.</p>
+          <p class="hint" style="margin-top:6px">بيمسح كل حاجة من الجهاز: الفيديوهات، الأفكار، قراءات المشتركين، حركات الفلوس، والمذاكرة.</p>
           <button class="btn sm danger" data-act="reset" type="button" style="margin-top:10px">امسح كل البيانات</button>
         </div>
 
@@ -640,7 +1133,9 @@
       let parsed = null;
       try { parsed = JSON.parse(String(fr.result)); } catch (e) { toast('الملف مش JSON صحيح'); return; }
       const src = (parsed && parsed.data) ? parsed.data : parsed;
-      if (!src || (!Array.isArray(src.videos) && !Array.isArray(src.ideas) && !Array.isArray(src.subs))) {
+      const hasData = src && (Array.isArray(src.videos) || Array.isArray(src.ideas) || Array.isArray(src.subs)
+        || (src.money && typeof src.money === 'object') || (src.study && typeof src.study === 'object'));
+      if (!hasData) {
         toast('الملف مش نسخة من سبورة بلانر');
         return;
       }
@@ -790,13 +1285,177 @@
       return;
     }
 
+    if (act === 'go-money') { view = 'money'; render(); return; }
+    if (act === 'go-study') { view = 'study'; render(); return; }
+
+    if (act === 'money-kind') {
+      captureMoneyDraft();
+      moneyKind = el.dataset.kind === 'in' ? 'in' : 'out';
+      moneyCat = '';
+      render();
+      return;
+    }
+    if (act === 'money-cat') {
+      captureMoneyDraft();
+      moneyCat = el.dataset.cat || '';
+      render();
+      const a = $('#money-amount');
+      if (a) a.focus();
+      return;
+    }
+    if (act === 'money-add') {
+      const amtEl = $('#money-amount');
+      const amount = amtEl ? parseFloat(amtEl.value) : NaN;
+      if (!isFinite(amount) || amount <= 0) { toast('اكتب مبلغ أكبر من صفر'); if (amtEl) amtEl.focus(); return; }
+      const noteEl = $('#money-note');
+      const dateEl = $('#money-date');
+      const date = dateEl && dateEl.value ? dateEl.value : isoDay();
+      state.money.entries.push({
+        id: uid(), kind: moneyKind, amount: Math.round(amount * 100) / 100,
+        cat: moneyCat || moneyKindCats(moneyKind)[0], date: date,
+        note: noteEl ? noteEl.value.trim() : '', createdAt: new Date().toISOString()
+      });
+      sortMoneyEntries();
+      moneyAmount = ''; moneyNote = ''; moneyDate = isoDay();
+      save(); render();
+      toast(moneyKind === 'in' ? 'اتسجل الدخل' : 'اتسجل المصروف');
+      return;
+    }
+    if (act === 'money-edit') {
+      const e = state.money.entries.find((x) => x.id === id);
+      if (!e) return;
+      editKind = e.kind; editCat = e.cat;
+      openSheet('money-edit', e.id);
+      return;
+    }
+    if (act === 'edit-kind') {
+      editKind = el.dataset.kind === 'in' ? 'in' : 'out';
+      editCat = '';
+      renderSheet();
+      return;
+    }
+    if (act === 'edit-cat') {
+      editCat = el.dataset.cat || '';
+      renderSheet();
+      return;
+    }
+    if (act === 'save-money-edit') {
+      const e = state.money.entries.find((x) => x.id === openId);
+      if (!e) return;
+      const amount = parseFloat(($('#edit-amount') || {}).value);
+      if (!isFinite(amount) || amount <= 0) { toast('اكتب مبلغ أكبر من صفر'); return; }
+      const dv = ($('#edit-date') || {}).value;
+      e.kind = editKind;
+      e.amount = Math.round(amount * 100) / 100;
+      e.cat = editCat || moneyKindCats(editKind)[0];
+      e.date = dv || e.date;
+      e.note = (($('#edit-note') || {}).value || '').trim();
+      sortMoneyEntries();
+      save(); closeSheet(); render();
+      toast('اتعدلت الحركة');
+      return;
+    }
+    if (act === 'money-del') {
+      const e = state.money.entries.find((x) => x.id === id);
+      if (!e) return;
+      if (!window.confirm('تمسح حركة ' + nf(Math.round(e.amount)) + ' ج.م (' + e.cat + ')؟')) return;
+      state.money.entries = state.money.entries.filter((x) => x.id !== e.id);
+      save();
+      if (sheetKind === 'money-edit') closeSheet();
+      render();
+      toast('اتمسحت');
+      return;
+    }
+    if (act === 'money-goal') { openSheet('money-goal'); return; }
+    if (act === 'save-goal') {
+      const t = parseInt(($('#goal-target') || {}).value, 10);
+      const sv = parseInt(($('#goal-saved') || {}).value, 10);
+      if (isFinite(t) && t > 0) state.money.target = t;
+      if (isFinite(sv) && sv >= 0) state.money.saved = sv;
+      save(); closeSheet(); render();
+      toast('اتحفظ الهدف');
+      return;
+    }
+    if (act === 'money-cats') { openSheet('money-cats'); return; }
+    if (act === 'cat-add') {
+      const key = el.dataset.kind;
+      const input = $('#new-cat-' + key);
+      const val = input ? input.value.trim() : '';
+      if (!val) { if (input) input.focus(); return; }
+      if (!state.money[key].includes(val)) state.money[key].push(val);
+      save(); renderSheet(); render();
+      const again = $('#new-cat-' + key);
+      if (again) again.focus();
+      return;
+    }
+    if (act === 'cat-del') {
+      const key = el.dataset.kind;
+      const cat = el.dataset.cat;
+      if (state.money[key].length <= 1) { toast('لازم تفضل فئة واحدة على الأقل'); return; }
+      state.money[key] = state.money[key].filter((c) => c !== cat);
+      save(); renderSheet(); render();
+      return;
+    }
+
+    if (act === 'study-toggle') {
+      const tr = state.study.tracks.find((t) => t.id === el.dataset.track);
+      if (!tr) return;
+      const md = tr.modules.find((m) => m.id === el.dataset.mod);
+      if (!md) return;
+      md.done = !md.done;
+      md.doneAt = md.done ? isoDay() : null;
+      save(); render();
+      return;
+    }
+    if (act === 'study-module') { openSheet('study-module', el.dataset.track); return; }
+    if (act === 'save-module') {
+      const tr = state.study.tracks.find((t) => t.id === el.dataset.track);
+      if (!tr) return;
+      const input = $('#mod-title');
+      const val = input ? input.value.trim() : '';
+      if (!val) { toast('اكتب اسم الموديول'); if (input) input.focus(); return; }
+      tr.modules.push({ id: uid(), title: val, done: false, doneAt: null });
+      save(); closeSheet(); render();
+      toast('اتضاف الموديول');
+      return;
+    }
+    if (act === 'study-log') {
+      const min = parseInt(el.dataset.min, 10) || 30;
+      addSession(min, '', isoDay());
+      render();
+      toast('اتسجل ' + min + ' دقيقة');
+      return;
+    }
+    if (act === 'study-log-custom') { openSheet('study-log'); return; }
+    if (act === 'log-track') {
+      sessionTrack = el.dataset.track || '';
+      renderSheet();
+      return;
+    }
+    if (act === 'save-session') {
+      const hv = parseFloat(($('#log-hours') || {}).value);
+      if (!isFinite(hv) || hv <= 0) { toast('اكتب عدد ساعات صحيح'); return; }
+      const dv = ($('#log-date') || {}).value;
+      addSession(Math.round(hv * 60), sessionTrack, dv || isoDay());
+      closeSheet(); render();
+      toast('اتسجلت الجلسة');
+      return;
+    }
+    if (act === 'session-del') {
+      state.study.sessions = state.study.sessions.filter((x) => x.id !== id);
+      save(); render();
+      return;
+    }
+
     if (act === 'save-settings') {
       const l = parseInt(($('#set-long') || {}).value, 10);
       const sh = parseInt(($('#set-short') || {}).value, 10);
       const g = parseInt(($('#set-goal') || {}).value, 10);
+      const h = parseFloat(($('#set-hours') || {}).value);
       if (isFinite(l) && l > 0) state.settings.longTarget = l;
       if (isFinite(sh) && sh > 0) state.settings.shortTarget = sh;
       if (isFinite(g) && g > 0) state.settings.subGoal = g;
+      if (isFinite(h) && h >= 0.5) state.study.weeklyHours = h;
       save(); render(); renderSheet();
       toast('اتحفظت الأهداف');
       return;
@@ -817,7 +1476,7 @@
       return;
     }
     if (act === 'reset') {
-      if (!window.confirm('هيتم مسح كل الفيديوهات والأفكار والقراءات من الجهاز. متأكد؟')) return;
+      if (!window.confirm('هيتم مسح كل الفيديوهات والأفكار والقراءات وحركات الفلوس والمذاكرة من الجهاز. متأكد؟')) return;
       state = blank();
       save(); render(); renderSheet();
       toast('اتمسحت كل البيانات');
@@ -844,6 +1503,12 @@
     if (e.target.id === 'idea-input') { e.preventDefault(); document.querySelector('[data-act="idea-add"]').click(); }
     else if (e.target.id === 'new-title') { e.preventDefault(); document.querySelector('[data-act="save-video"]').click(); }
     else if (e.target.id === 'sub-input') { e.preventDefault(); document.querySelector('[data-act="sub-add"]').click(); }
+    else if (e.target.id === 'money-amount' || e.target.id === 'money-note') { e.preventDefault(); const b = document.querySelector('[data-act="money-add"]'); if (b) b.click(); }
+    else if (e.target.id === 'mod-title') { e.preventDefault(); const b = document.querySelector('[data-act="save-module"]'); if (b) b.click(); }
+    else if (e.target.id === 'log-hours') { e.preventDefault(); const b = document.querySelector('[data-act="save-session"]'); if (b) b.click(); }
+    else if (e.target.id === 'goal-target' || e.target.id === 'goal-saved') { e.preventDefault(); const b = document.querySelector('[data-act="save-goal"]'); if (b) b.click(); }
+    else if (e.target.id === 'edit-amount' || e.target.id === 'edit-note') { e.preventDefault(); const b = document.querySelector('[data-act="save-money-edit"]'); if (b) b.click(); }
+    else if (e.target.id && e.target.id.indexOf('new-cat-') === 0) { e.preventDefault(); const b = document.querySelector('[data-act="cat-add"]'); if (b) b.click(); }
   });
 
   $('#sheet-close').addEventListener('click', closeSheet);

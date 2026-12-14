@@ -1,7 +1,7 @@
 /* سبورة بلانر — service worker
    استراتيجية: الصفحة من الشبكة الأول (وبدون نت من الكاش)، والملفات من الكاش
    مع تحديث في الخلفية، عشان التطبيق يفتح أوفلاين وبيتحدث لوحده. */
-const CACHE = 'saboora-planner-v2';
+const CACHE = 'saboora-planner-v3';
 const ASSETS = [
   './',
   './index.html',
